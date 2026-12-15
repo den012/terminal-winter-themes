@@ -62,7 +62,8 @@ my $HZ    = int($PH * .58 + .5);       # far shore / top of the ice
 my $SHORE = int($PH * .80 + .5);       # near shore
 my $MOONX = int($W * .8);
 my $HUTX  = int($W * .3) - 5;
-my $HUTB  = $SHORE - 1;
+$HUTX = 17 if $HUTX < 17;              # stay clear of the left pine (x 10, up to 5 wide) on narrow terminals
+my $HUTB  = $SHORE;                    # first pixel row under the hut: the (levelled) near-shore snow
 my $WOOD  = mix($S{dark}, $S{warm}, .18);
 
 # ---------- still layers ----------
@@ -97,8 +98,8 @@ for my $y ($HZ .. $SHORE + 1) {   # the frozen lake
     my $c = mix($S{sky2}, $S{far}, .35 + ($y - $HZ) / (18 * $K));
     for my $x (0 .. $W - 1) { put($x, $y, $c); $ICE[$y * $W + $x] = 1 }
 }
-for my $x (0 .. $W - 1) {   # near shore
-    my $y = int($SHORE + sin($x * .15) * 1.2 + .5);
+for my $x (0 .. $W - 1) {   # near shore, level under the hut and its fishing hole so the hut always stands on it
+    my $y = $x >= $HUTX - 2 && $x <= $HUTX + 16 ? $SHORE : int($SHORE + sin($x * .15) * 1.2 + .5);
     fill_down($x, $y, $S{snow});
     for my $yy ($y .. $PH - 1) { $ICE[$yy * $W + $x] = 0 }
 }
@@ -115,6 +116,7 @@ box(0, $SHORE + 3, $W, $PH, mix($S{snow}, $S{shade}, .45));
     box($x + 8, $b - 9, 1, 3, $WOOD);
     box($x + 1, $b - 4, 2, 4, mix($WOOD, 0, .35));
     box($x + 14, $b - 1, 2, 1, mix($S{far}, 0, .3));
+    put($x - 1, $b - 1, $S{snow}); put($x + 11, $b - 1, $S{shade});   # snow banked against the walls
     for my $j (0 .. 5) { $ICE[($b - $j) * $W + $_] = 0 for $x - 1 .. $x + 15 }
 }
 
