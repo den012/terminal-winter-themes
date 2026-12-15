@@ -30,6 +30,27 @@ else
   fail "winter.zsh did not load cleanly" "$out"
 fi
 
+section "zsh plugin ignores your zsh options"
+# Every function runs `emulate -L zsh`, so options like shglob or ksharrays in a .zshrc must change nothing.
+for opts in "setopt shglob" "setopt ksharrays" "setopt shwordsplit"; do
+  probe='_winter_colors polar-dawn; print; exec {_winter_fd}< <(printf "%s" 00000007héllo!); _winter_frame'
+  want=$(zsh -fic "source winter/winter.zsh; $probe" 2>&1 </dev/null)
+  got=$(zsh -fic "$opts; source winter/winter.zsh; $probe" 2>&1 </dev/null)
+  if [ "$got" = "$want" ] && printf '%s' "$got" | grep -q 'héllo!'; then pass "$opts"; else fail "$opts" "$(printf '%s' "$got" | cat -v | head -3)"; fi
+done
+
+section "Bad settings fall back to the defaults"
+for setting in WINTER_ROWS=abc WINTER_ROWS=-3 WINTER_COLS=-5 WINTER_COLS=1x WINTER_FPS=0.5 WINTER_FPS=abc; do
+  err=$(env WINTER_THEME=themes/polar-dawn "$setting" perl -w winter/lake animate 1 2>&1 >/dev/null </dev/null)
+  if [ $? = 0 ] && [ -z "$err" ]; then pass "lake with $setting"; else fail "lake with $setting" "$(printf '%s' "$err" | head -3)"; fi
+done
+if out=$(zsh -fic 'WINTER_ROWS=abc WINTER_SECONDS=-1 WINTER_FPS=0.5; source winter/winter.zsh; print -n "$WINTER_ROWS $WINTER_SECONDS $WINTER_FPS"' 2>&1 </dev/null) \
+   && [ "${out%%$'\e7'*}" = "14 20 12" ]; then
+  pass "winter.zsh with WINTER_ROWS=abc WINTER_SECONDS=-1 WINTER_FPS=0.5"
+else
+  fail "winter.zsh did not fall back to the defaults" "$(printf '%s' "$out" | cat -v)"
+fi
+
 section "Palette files"
 for p in $palettes; do
   if out=$(perl -e '
