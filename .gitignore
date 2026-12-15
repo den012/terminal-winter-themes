@@ -1,0 +1,28 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.Spotlight-V100
+.Trashes
+
+# JetBrains IDEs
+.idea/
+
+# Editor swap/backup files
+*.swp
+*.swo
+*~
+\#*\#
+
+# Logs and temp files
+*.log
+*.tmp
+*.bak
+
+# Environment / secrets
+.env
+.env.*
+
+#claude
+.claude
