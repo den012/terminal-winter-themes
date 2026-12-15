@@ -1,0 +1,34 @@
+# Pine Hearth: deep pine green, warm ember cursor.
+background = #0c1411
+foreground = #d8e4d6
+cursor-color = #ff8a4c
+cursor-text = #0c1411
+selection-background = #1f3328
+selection-foreground = #d8e4d6
+palette = 0=#13201a
+palette = 1=#e5675a
+palette = 2=#86c98a
+palette = 3=#e9b96e
+palette = 4=#6e9fc9
+palette = 5=#c28fc4
+palette = 6=#6fbfae
+palette = 7=#bccbb8
+palette = 8=#3c5246
+palette = 9=#f4857a
+palette = 10=#a7dfa9
+palette = 11=#f5d398
+palette = 12=#94bde0
+palette = 13=#d8aedb
+palette = 14=#95dccd
+palette = 15=#f1f6ee
+
+# Scene colors for the frozen lake (Ghostty ignores these comment lines).
+# @scene sky   = #0c1411
+# @scene sky2  = #1a2e25
+# @scene far   = #22382e
+# @scene snow  = #e4ece0
+# @scene shade = #8ea494
+# @scene dark  = #0f1c16
+# @scene warm  = #ff8a4c
+# @scene glow  = #ffc46a
+# @scene moon  = #f1f6ee
