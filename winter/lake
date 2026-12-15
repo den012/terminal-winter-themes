@@ -1,0 +1,292 @@
+#!/usr/bin/perl
+# lake: the frozen-lake scene for the winter zsh theme.
+# An ice-fishing hut on a frozen lake under a low aurora. Moonlight shimmers on the ice,
+# smoke curls from the chimney, the window flickers and snow drifts down. A stats box sits underneath.
+#
+#   lake print            print one frame and the box inline (safe anywhere, used by `winter preview`)
+#   lake paint            draw one frame and the box at the top of the terminal
+#   lake animate SECS     draw at the top and keep the scene moving for SECS seconds (stops on SIGTERM)
+#
+# Environment (winter.zsh sets these):
+#   WINTER_THEME   palette file (a Ghostty theme with "# @scene name = #hex" lines)
+#   WINTER_ROWS    scene height in text rows (default 14)
+#   WINTER_COLS    terminal width (default 80)
+#   WINTER_SHELL   pid of the owning shell: the animation stops if it goes away
+#   WINTER_FPS     frames per second (default 12)
+# The scene plus box take WINTER_ROWS + 8 rows at the top.
+use strict; use warnings; use utf8;
+use Time::HiRes qw(time sleep);
+use Encode qw(encode_utf8);
+binmode STDOUT, ':encoding(UTF-8)'; $| = 1;
+
+my $MODE = $ARGV[0] // 'print';
+my $SECS = $ARGV[1] // 20;
+my $ROWS = $ENV{WINTER_ROWS} || 14;
+my $W    = $ENV{WINTER_COLS} || 80;
+my $FPS  = $ENV{WINTER_FPS}  || 12;
+my $SHELLPID = $ENV{WINTER_SHELL} || 0;
+
+my $stop = 0;
+$SIG{TERM} = $SIG{INT} = $SIG{HUP} = sub { $stop = 1 };
+
+# ---------- palette ----------
+my (%T, @ANSI, %S);
+{
+    my $file = $ENV{WINTER_THEME} or die "lake: WINTER_THEME is not set\n";
+    open my $fh, '<', $file or die "lake: cannot read $file\n";
+    while (my $l = <$fh>) {
+        if    ($l =~ /^\s*#\s*\@scene\s+(\w+)\s*=\s*#?([0-9a-fA-F]{6})/)      { $S{$1} = hex $2 }
+        elsif ($l =~ /^\s*palette\s*=\s*(\d+)\s*=\s*#?([0-9a-fA-F]{6})/)      { $ANSI[$1] = hex $2 }
+        elsif ($l =~ /^\s*([a-z-]+)\s*=\s*#?([0-9a-fA-F]{6})\s*$/)            { $T{$1} = hex $2 }
+    }
+    for (qw(sky sky2 far snow shade dark warm glow moon)) { die "lake: palette has no \@scene $_\n" unless defined $S{$_} }
+    for (0 .. 15) { $ANSI[$_] //= 0x808080 }
+    $T{background} //= $S{sky}; $T{foreground} //= 0xdddddd; $T{'cursor-color'} //= $S{warm};
+}
+
+sub mix {
+    my ($a, $b, $k) = @_;
+    $k = $k < 0 ? 0 : $k > 1 ? 1 : $k;
+    my @a = ($a >> 16, ($a >> 8) & 255, $a & 255);
+    my @b = ($b >> 16, ($b >> 8) & 255, $b & 255);
+    my @c = map { int($a[$_] + ($b[$_] - $a[$_]) * $k + .5) } 0 .. 2;
+    return ($c[0] << 16) | ($c[1] << 8) | $c[2];
+}
+my %RGB;
+sub rgb { my $c = shift; $RGB{$c} //= join q{;}, $c >> 16, ($c >> 8) & 255, $c & 255 }
+
+# ---------- geometry ----------
+my $PH    = $ROWS * 2;                 # pixel rows: two per text row, drawn with half blocks
+my $K     = $PH / 36;                  # the scene was designed 36 pixels tall
+my $HZ    = int($PH * .58 + .5);       # far shore / top of the ice
+my $SHORE = int($PH * .80 + .5);       # near shore
+my $MOONX = int($W * .8);
+my $HUTX  = int($W * .3) - 5;
+my $HUTB  = $SHORE - 1;
+my $WOOD  = mix($S{dark}, $S{warm}, .18);
+
+# ---------- still layers ----------
+my (@SKY, @FG, @ICE);
+for my $y (0 .. $PH - 1) { my $c = mix($S{sky}, $S{sky2}, $y / $PH); $SKY[$y * $W + $_] = $c for 0 .. $W - 1 }
+sub put  { my ($x, $y, $c) = @_; $x = int $x; $y = int $y; return if $x < 0 || $y < 0 || $x >= $W || $y >= $PH; $FG[$y * $W + $x] = $c }
+sub box  { my ($x, $y, $w, $h, $c) = @_; for my $j (0 .. $h - 1) { put($x + $_, $y + $j, $c) for 0 .. $w - 1 } }
+sub fill_down { my ($x, $y, $c) = @_; box($x, $y, 1, $PH - int($y), $c) }
+
+sub pine {
+    my ($cx, $base, $h) = @_;
+    my $pine2 = mix($S{dark}, $S{far}, .45);
+    for my $i (0 .. $h - 1) {
+        my $f = $i / $h * 3; my $tier = int $f; my $loc = $f - $tier;
+        my $hw = int(.4 + $tier * 1.1 + $loc * 2.1 + .5);
+        for my $dx (-$hw .. $hw) {
+            my $capped = $loc < .3 || (abs($dx) == $hw && $loc < .55);
+            put($cx + $dx, $base - $h + $i, $capped ? ($dx < 0 ? $S{snow} : $S{shade}) : ($dx < 0 ? $pine2 : $S{dark}));
+        }
+    }
+    box($cx, $base, 1, 2, $WOOD);
+}
+
+{   # moon
+    my ($cx, $cy, $r) = ($MOONX, int(7 * $K), 3);
+    for my $dy (-$r .. $r) { for my $dx (-$r .. $r) { put($cx + $dx, $cy + $dy, $S{moon}) if $dx * $dx + $dy * $dy <= $r * $r + 2 } }
+}
+for my $x (0 .. $W - 1) {   # far hills
+    fill_down($x, $HZ - (3 + 4 * abs(sin($x * .06 + 1)) + 1.5 * sin($x * .21)) * $K, $S{far});
+}
+for my $y ($HZ .. $SHORE + 1) {   # the frozen lake
+    my $c = mix($S{sky2}, $S{far}, .35 + ($y - $HZ) / (18 * $K));
+    for my $x (0 .. $W - 1) { put($x, $y, $c); $ICE[$y * $W + $x] = 1 }
+}
+for my $x (0 .. $W - 1) {   # near shore
+    my $y = int($SHORE + sin($x * .15) * 1.2 + .5);
+    fill_down($x, $y, $S{snow});
+    for my $yy ($y .. $PH - 1) { $ICE[$yy * $W + $x] = 0 }
+}
+box(0, $SHORE + 3, $W, $PH, mix($S{snow}, $S{shade}, .45));
+{   # pines on both shores (more on wide terminals)
+    my @trees = ([3, 13], [10, 10], [$W - 10, 12], [$W - 3, 15]);
+    push @trees, [int($W * .58), 9], [int($W * .64), 12] if $W >= 120;
+    for (@trees) { my $h = int($_->[1] * $K + .5); $h = 6 if $h < 6; pine($_->[0], $SHORE + 1, $h) }
+}
+{   # the hut, its door, chimney and the fishing hole
+    my ($x, $b) = ($HUTX, $HUTB);
+    box($x, $b - 5, 11, 5, $WOOD);
+    box($x - 1 + $_, $b - 6 - $_, 13 - 2 * $_, 1, $_ == 0 ? $S{shade} : $S{snow}) for 0 .. 3;
+    box($x + 8, $b - 9, 1, 3, $WOOD);
+    box($x + 1, $b - 4, 2, 4, mix($WOOD, 0, .35));
+    box($x + 14, $b - 1, 2, 1, mix($S{far}, 0, .3));
+    for my $j (0 .. 5) { $ICE[($b - $j) * $W + $_] = 0 for $x - 1 .. $x + 15 }
+}
+
+# ---------- moving things ----------
+my @stars = map { [ int(rand($W)), int(rand($HZ - 6 * $K)), rand(6.3) ] } 1 .. int($W * .35);
+my @flakes = map { { x => rand($W), y => rand($PH), v => 2 + rand(3.5), p => rand(6.3) } } 1 .. int($W * $PH / 100);
+my @smoke;
+
+sub frame {
+    my ($t, $dt) = @_;
+    my @px = @SKY;
+    for my $x (0 .. $W - 1) {   # low aurora ribbon
+        my $y0 = (3 + 2 * sin($x * .07 + $t * .25) + sin($x * .19 - $t * .3)) * $K;
+        my $a  = .3 + .2 * sin($x * .11 + $t * .4);
+        my $n  = 4 * $K;
+        for my $i (0 .. int($n)) {
+            my $y = int($y0 + $i); next if $y < 0 || $y >= $PH;
+            my $p = $y * $W + $x; $px[$p] = mix($px[$p], $S{glow}, $a * (1 - $i / $n));
+        }
+    }
+    for my $s (@stars) {
+        my $b = .55 + .45 * sin($t * 1.3 + $s->[2]);
+        $px[$s->[1] * $W + $s->[0]] = mix($S{sky}, $S{moon}, $b * .85) if $b > .25;
+    }
+    for my $i (0 .. $#px) { $px[$i] = $FG[$i] if defined $FG[$i] }
+
+    for my $y ($HZ + 1 .. $SHORE - 1) {   # moonlight on the ice
+        next if sin($y * 1.9 + $t * 2.4) < -.1;
+        my $w = 1 + ($y - $HZ) / (3 * $K);
+        my $x0 = $MOONX - $w / 2 + sin($y + $t) * .6;
+        for my $x (int($x0) .. int($x0 + $w - .01)) {
+            next if $x < 0 || $x >= $W; my $p = $y * $W + $x;
+            $px[$p] = mix($S{far}, $S{moon}, .6) if $ICE[$p];
+        }
+    }
+    {   # the window glows and flickers
+        my $f = .75 + .25 * sin($t * 2.1) * sin($t * 1.3);
+        my ($wx, $wy) = ($HUTX + 5, $HUTB - 3);
+        for my $y ($HUTB - 5 .. $HUTB - 1) { for my $x ($HUTX .. $HUTX + 10) {
+            next if $x < 0 || $x >= $W || $y < 0;
+            my $d = sqrt((($x - $wx - .5) / 1.6) ** 2 + ($y - $wy - .5) ** 2) / 4; next if $d >= 1;
+            my $p = $y * $W + $x; $px[$p] = mix($px[$p], $S{warm}, .22 * $f * (1 - $d));
+        } }
+        for my $y ($wy, $wy + 1) { for my $x ($wx, $wx + 1) { $px[$y * $W + $x] = mix($WOOD, $S{warm}, $f) if $x >= 0 && $x < $W && $y >= 0 } }
+    }
+    if ($dt > 0) {   # chimney smoke
+        push @smoke, { x => $HUTX + 8, y => $HUTB - 10, life => 1 } if rand() < $dt * 3;
+        for my $s (@smoke) { $s->{y} -= $dt * 2.2; $s->{x} += $dt * (sin($t * 1.5 + $s->{y} * .35) * 2 + .6); $s->{life} -= $dt * .3 }
+        @smoke = grep { $_->{life} > 0 && $_->{y} >= 0 } @smoke;
+    }
+    for my $s (@smoke) {
+        my ($x, $y) = (int $s->{x}, int $s->{y}); next if $x < 0 || $x >= $W || $y < 0 || $y >= $PH;
+        my $p = $y * $W + $x; $px[$p] = mix($px[$p], $S{shade}, $s->{life} * .8);
+    }
+    {   # snow
+        my $n = $dt * .12 * $W; $n = int($n) + (rand() < $n - int($n) ? 1 : 0);
+        push @flakes, { x => rand($W), y => -1, v => 2 + rand(3.5), p => rand(6.3) } for 1 .. $n;
+        for my $f (@flakes) { $f->{y} += $f->{v} * $dt; $f->{x} += $dt * (sin($t * .8 + $f->{p}) * 5 + 1.5) }
+        @flakes = grep { $_->{y} < $PH } @flakes;
+        for my $f (@flakes) {
+            my ($x, $y) = (int $f->{x}, int $f->{y}); next if $x < 0 || $x >= $W || $y < 0;
+            $px[$y * $W + $x] = mix($S{sky2}, $S{snow}, .45 + $f->{v} / 10);
+        }
+    }
+    # two pixels per cell: top pixel is the foreground of ▀, bottom pixel its background
+    my @lines;
+    for my $r (0 .. $ROWS - 1) {
+        my ($o, $pf, $pb) = ('', -1, -1);
+        for my $x (0 .. $W - 1) {
+            my ($a, $b) = ($px[2 * $r * $W + $x], $px[(2 * $r + 1) * $W + $x]);
+            if ($a == $b) { if ($b != $pb) { $o .= "\e[48;2;" . rgb($b) . 'm'; $pb = $b } $o .= ' '; next }
+            if ($a != $pf) { $o .= "\e[38;2;" . rgb($a) . 'm'; $pf = $a }
+            if ($b != $pb) { $o .= "\e[48;2;" . rgb($b) . 'm'; $pb = $b }
+            $o .= '▀';
+        }
+        push @lines, $o . "\e[0m";
+    }
+    return @lines;
+}
+
+# ---------- stats box ----------
+sub run { my $o = `$_[0] 2>/dev/null`; $o //= ''; chomp $o; return $o }
+sub stats {
+    my $mac = $^O eq 'darwin';
+    my $user = getpwuid($<) // $ENV{USER} // 'you';
+    my $os = $mac ? 'macOS ' . run('sw_vers -productVersion')
+                  : do { my $n = 'Linux'; if (open my $f, '<', '/etc/os-release') { while (<$f>) { $n = $1 if /^PRETTY_NAME="?([^"\n]+)/ } } $n };
+    my $cpu = $mac ? run('sysctl -n machdep.cpu.brand_string')
+                   : do { my $c = ''; if (open my $f, '<', '/proc/cpuinfo') { while (<$f>) { if (/^model name\s*:\s*(.+)/) { $c = $1; last } } } $c };
+    $cpu =~ s/\((R|TM)\)//g; $cpu =~ s/\s+CPU.*//; $cpu =~ s/\s+@.*//; $cpu ||= 'n/a';
+    my $mem = 'n/a';
+    if ($mac) {
+        my $total = run('sysctl -n hw.memsize'); my $page = run('sysctl -n hw.pagesize') || 4096; my $used = 0;
+        for (split /\n/, run('vm_stat')) { $used += $1 * $page if /Pages (?:active|wired down|occupied by compressor):\s+(\d+)/ }
+        $mem = sprintf '%.1f / %.0f GB', $used / 2**30, $total / 2**30 if $total;
+    } elsif (open my $f, '<', '/proc/meminfo') {
+        my %m; while (<$f>) { $m{$1} = $2 if /^(\w+):\s+(\d+)/ }
+        $mem = sprintf '%.1f / %.0f GB', ($m{MemTotal} - $m{MemAvailable}) / 2**20, $m{MemTotal} / 2**20 if $m{MemTotal};
+    }
+    my $disk = 'n/a';
+    my $df = (split /\n/, run('df -k /'))[1] // '';
+    $disk = sprintf '%.0f GB free', $1 / 2**20 if $df =~ /^\S+\s+\d+\s+\d+\s+(\d+)/;
+    my $up = 0;
+    if ($mac) { $up = time - $1 if run('sysctl -n kern.boottime') =~ /\bsec = (\d+)/ }
+    elsif (open my $f, '<', '/proc/uptime') { ($up) = split ' ', scalar <$f> }
+    my $since = !$up ? 'n/a' : $up >= 86400 ? sprintf('%dd %dh', $up / 86400, $up % 86400 / 3600) : sprintf('%dh %dm', $up / 3600, $up % 3600 / 60);
+    return ([Angler => $user], [Reel => $cpu], [Hut => $os], [Depth => $mem], [Ice => $disk], [Waited => $since]);
+}
+
+my @QUOTES = (
+    'Patience under thin ice.', 'Cast once, wait twice.', 'The lake keeps its secrets.',
+    'Drill slow, the ice is honest.', 'Warm hut, cold lake, steady hands.', 'Every bite starts with waiting.',
+    'Smoke up, lines down.', 'The quiet is part of the catch.',
+);
+
+sub box_lines {
+    my ($LW, $VW) = (7, 16);
+    my $inner = 2 * ($LW + 3 + $VW) + 7;
+    my $fg = $T{foreground}; my $bg = $T{background};
+    my ($bd, $ti, $lb, $qt, $acc) = ("\e[38;2;" . rgb($ANSI[8]) . 'm', "\e[1;38;2;" . rgb($T{'cursor-color'}) . 'm',
+        "\e[38;2;" . rgb($ANSI[14]) . 'm', "\e[3;38;2;" . rgb(mix($fg, $bg, .35)) . 'm', "\e[38;2;" . rgb($T{'cursor-color'}) . 'm');
+    my $val = "\e[38;2;" . rgb($fg) . 'm'; my $rst = "\e[0m";
+    my @s = stats();
+    my $cell = sub { my ($k, $v) = @{ $_[0] }; sprintf "%s%-${LW}s %s› %s%-${VW}.${VW}s", $lb, $k, $bd, $val, $v };
+    my $title = ' ❄ The Hut ';
+    my $q = $QUOTES[($SHELLPID || $$) % @QUOTES];
+    my $ql = length($q) + 4; my $lp = int(($inner - $ql) / 2); my $rp = $inner - $ql - $lp;
+    my @rows = (
+        "$bd╭─$ti$title$rst$bd" . ('─' x ($inner - 1 - length $title)) . "╮$rst",
+        (map { "$bd│  " . $cell->($s[2 * $_]) . '   ' . $cell->($s[2 * $_ + 1]) . "  $bd│$rst" } 0 .. 2),
+        "$bd│" . (' ' x $lp) . "$acc✦ $qt$q$rst $acc✦" . (' ' x $rp) . "$bd│$rst",
+        "$bd╰" . ('─' x $inner) . "╯$rst",
+    );
+    my $pad = ' ' x (($W - $inner - 2) / 2 > 0 ? int(($W - $inner - 2) / 2) : 0);
+    return ('', (map { $pad . $_ } @rows), '');   # a blank row above and below: 8 rows in all
+}
+
+# ---------- output ----------
+my @BOX = box_lines();
+sub draw_top {   # escape codes that paint the top of the screen, then put the cursor back where it was
+    my ($scene, $with_box) = @_;
+    my $o = "\e[?2026h\e7";
+    $o .= "\e[" . ($_ + 1) . ";1H" . $scene->[$_] . "\e[K" for 0 .. $#$scene;
+    if ($with_box) { $o .= "\e[" . ($ROWS + 1 + $_) . ";1H\e[0m" . $BOX[$_] . "\e[K" for 0 .. $#BOX }
+    $o .= "\e8\e[?2026l";
+    return $o;
+}
+
+if ($MODE eq 'print') {
+    print "$_\n" for frame(rand(100), 0), @BOX;
+    exit 0;
+}
+if ($MODE eq 'paint') {
+    print draw_top([frame(rand(100), 0)], 1);
+    exit 0;
+}
+if ($MODE eq 'animate') {
+    # Frames go to stdout, each preceded by its size in bytes (8 digits). winter.zsh reads them from a pipe and
+    # writes them to the terminal itself, between keystrokes, so they never collide with typing.
+    # When the shell closes the pipe, the next write fails and this process ends.
+    $SIG{PIPE} = sub { $stop = 1 };
+    binmode STDOUT, q{:raw};
+    my $t0 = time; my $last = $t0; my $n = 0;
+    while (!$stop) {
+        my $now = time; my $dt = $now - $last; $last = $now;
+        my $bytes = encode_utf8(draw_top([frame($now - $t0 + 50, $dt > .2 ? .2 : $dt)], $n == 0));
+        print sprintf(q{%08d}, length $bytes), $bytes or last;
+        $n++;
+        last if $now - $t0 >= $SECS;
+        last if $SHELLPID && $n % $FPS == 0 && !kill(0, $SHELLPID);
+        my $wait = $t0 + $n / $FPS - time; sleep $wait if $wait > 0;
+    }
+    exit 0;
+}
+die "usage: lake print | paint | animate SECONDS\n";

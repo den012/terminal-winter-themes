@@ -1,0 +1,34 @@
+# Harbor Light: ink blue night, signal-red cursor.
+background = #0e1220
+foreground = #d4daea
+cursor-color = #ff5a5a
+cursor-text = #0e1220
+selection-background = #263052
+selection-foreground = #d4daea
+palette = 0=#161b2e
+palette = 1=#ff5a5a
+palette = 2=#7ccf9b
+palette = 3=#f2d06b
+palette = 4=#5b8cff
+palette = 5=#a38bff
+palette = 6=#4fc6e0
+palette = 7=#c0c7da
+palette = 8=#3e4766
+palette = 9=#ff8080
+palette = 10=#a2e4bb
+palette = 11=#ffe399
+palette = 12=#87aaff
+palette = 13=#c2b2ff
+palette = 14=#86dcef
+palette = 15=#f2f5fc
+
+# Scene colors for the frozen lake (Ghostty ignores these comment lines).
+# @scene sky   = #0e1220
+# @scene sky2  = #1c2646
+# @scene far   = #2a3558
+# @scene snow  = #e2e8f4
+# @scene shade = #8794b4
+# @scene dark  = #111727
+# @scene warm  = #ffc070
+# @scene glow  = #7fd8f0
+# @scene moon  = #f2f5fc
