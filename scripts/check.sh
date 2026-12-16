@@ -1,7 +1,7 @@
 #!/bin/bash
 # check.sh: quick checks for the winter theme. Run it before committing; CI runs it on every PR.
 #   scripts/check.sh
-# Needs only zsh and perl (both come with macOS). Takes about 10 seconds.
+# Needs zsh and perl (both come with macOS), and python3 for the pseudo-terminal check. Takes about 10 seconds.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 
@@ -38,6 +38,43 @@ for opts in "setopt shglob" "setopt ksharrays" "setopt shwordsplit"; do
   got=$(zsh -fic "$opts; source winter/winter.zsh; $probe" 2>&1 </dev/null)
   if [ "$got" = "$want" ] && printf '%s' "$got" | grep -q 'héllo!'; then pass "$opts"; else fail "$opts" "$(printf '%s' "$got" | cat -v | head -3)"; fi
 done
+
+section "Cursor row question leaves no trace"
+# _winter_row asks the terminal for the cursor row (CSI 6n). Play a terminal that answers at once, in a
+# pseudo-terminal, and check the answer is never echoed (as ^[[26;1R), is read every time, and echo is back after.
+# Also with a frozen tty (`ttyctl -f` in a .zshrc), where zsh undoes stty changes, and must still be frozen after.
+if command -v python3 >/dev/null 2>&1; then
+  for setup in "ttyctl -u" "ttyctl -f"; do
+    if out=$(python3 -I - winter/winter.zsh "$setup" 2>&1 <<'EOF'
+import os, pty, select, sys, time
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp("zsh", ["zsh", "-fic", sys.argv[2] + "; source " + sys.argv[1] + "; print -r -- \"before=[$(ttyctl)]\"; "
+                      "for i in {1..10}; do _winter_row && print row=$REPLY; done; print -r -- \"after=[$(ttyctl)]\"; "
+                      "[[ $(stty -a) == *' echo '* ]] && print ECHO_ON || print ECHO_OFF"])
+out, end = b"", time.time() + 10
+while time.time() < end:
+    if not select.select([fd], [], [], 1)[0]: continue
+    try: chunk = os.read(fd, 4096)
+    except OSError: break
+    if not chunk: break
+    out += chunk
+    for _ in range(chunk.count(b"\x1b[6n")): os.write(fd, b"\x1b[26;1R")
+os.kill(pid, 9) if time.time() >= end else os.waitpid(pid, 0)
+text = out.decode(errors="replace")
+state = lambda k: text.split(k + "=[", 1)[1].split("]", 1)[0] if k + "=[" in text else "?"
+err = []
+if "^[[" in text: err.append("the answer was echoed %d times" % text.count("^[["))
+if text.count("row=26") != 10: err.append("read the row %d times out of 10" % text.count("row=26"))
+if "ECHO_ON" not in text: err.append("echo was not turned back on")
+if state("before") != state("after"): err.append("'%s' before, but '%s' after" % (state("before"), state("after")))
+print("\n".join(err)); sys.exit(1 if err else 0)
+EOF
+    ); then pass "after $setup: answer read 10 times, never echoed, tty as it was"; else fail "after $setup" "$out"; fi
+  done
+else
+  printf '  \033[33m-\033[0m skipped: needs python3 for a pseudo-terminal\n'
+fi
 
 section "Bad settings fall back to the defaults"
 for setting in WINTER_ROWS=abc WINTER_ROWS=-3 WINTER_COLS=-5 WINTER_COLS=1x WINTER_FPS=0.5 WINTER_FPS=abc; do
