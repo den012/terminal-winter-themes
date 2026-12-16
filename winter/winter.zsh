@@ -68,23 +68,34 @@ _winter_free() { emulate -L zsh; printf '\e7\e[r\e8'; }
 # Ask the terminal which row the cursor is on (CSI 6n) and put it in REPLY. To never eat keys typed ahead,
 # it asks nothing while keys are waiting, and hands back any key that arrives mixed in with the answer.
 # A terminal that never answers is not asked again.
+# Echo is off from before the question until after the answer: a terminal can answer before `read -s` starts,
+# and with echo on the tty would print the answer (as ^[[26;1R) under the last command's output.
+# If your .zshrc froze the tty (`ttyctl -f`), zsh would undo `stty -echo` as soon as stty exits, so it is
+# unfrozen for the question and frozen again after.
 _winter_row() {
   emulate -L zsh
   (( _winter_ask )) || return 1
   zselect -t 0 -r 0 && return 1
-  local buf='' c
-  printf '\e[6n'
-  while read -rs -k 1 -t 0.5 c; do
-    buf+=$c
-    if [[ $buf =~ $'\e\\[([0-9]+);[0-9]+R$' ]]; then
-      (( MBEGIN > 1 )) && print -rz -- ${buf[1,MBEGIN-1]}
-      REPLY=$match[1]
-      return 0
-    fi
-  done
-  [[ -n $buf ]] && print -rz -- $buf
-  _winter_ask=0
-  return 1
+  local buf='' c tty='' frozen=0
+  {   # everything that changes the tty is in here, so the always block puts it back however we leave (even Ctrl-C)
+    [[ $(ttyctl) == *'is frozen'* ]] && frozen=1 && ttyctl -u
+    tty=$(stty -g 2>/dev/null) && stty -echo 2>/dev/null || return 1
+    printf '\e[6n'
+    while read -rs -k 1 -t 0.5 c; do
+      buf+=$c
+      if [[ $buf =~ $'\e\\[([0-9]+);[0-9]+R$' ]]; then
+        (( MBEGIN > 1 )) && print -rz -- ${buf[1,MBEGIN-1]}
+        REPLY=$match[1]
+        return 0
+      fi
+    done
+    [[ -n $buf ]] && print -rz -- $buf
+    _winter_ask=0
+    return 1
+  } always {
+    [[ -n $tty ]] && stty $tty 2>/dev/null   # runs before ttyctl -f, so zsh freezes these restored settings
+    (( frozen )) && ttyctl -f
+  }
 }
 
 # The animation never touches the terminal itself. It sends frames down a pipe, and zle calls
